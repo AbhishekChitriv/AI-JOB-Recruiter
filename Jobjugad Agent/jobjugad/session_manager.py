@@ -77,7 +77,12 @@ class _RedisBackend:
     def __init__(self, url: str) -> None:
         import redis  # imported lazily; only needed when REDIS_URL is set
 
-        self._r = redis.Redis.from_url(url, decode_responses=True)
+        self._r = redis.Redis.from_url(
+            url,
+            decode_responses=True,
+            socket_connect_timeout=3,
+            socket_timeout=3,
+        )
         self._r.ping()
 
     def get(self, key: str) -> Optional[str]:

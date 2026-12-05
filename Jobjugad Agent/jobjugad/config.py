@@ -11,6 +11,7 @@ Nothing else in the codebase should call ``os.environ`` directly — import
 from __future__ import annotations
 
 import os
+import tempfile
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
@@ -25,29 +26,61 @@ except ImportError:  # dotenv is optional, env vars may be set another way
 # ── paths ──────────────────────────────────────────────────────────────────
 BASE_DIR = Path(__file__).resolve().parent
 FRONTEND_DIR = BASE_DIR / "frontend"
-STORAGE_DIR = BASE_DIR / "storage"
+_IS_SERVERLESS = bool(os.getenv("VERCEL") or os.getenv("AWS_LAMBDA_FUNCTION_NAME"))
+
+
+def _resolve_storage_dir() -> Path:
+    """Return a writable storage root, falling back to /tmp on serverless hosts."""
+    if not _IS_SERVERLESS:
+        local_storage = BASE_DIR / "storage"
+        try:
+            local_storage.mkdir(parents=True, exist_ok=True)
+            probe = local_storage / ".write_probe"
+            probe.touch()
+            probe.unlink(missing_ok=True)
+            return local_storage
+        except OSError:
+            pass
+    tmp_storage = Path(tempfile.gettempdir()) / "jobjugad_storage"
+    tmp_storage.mkdir(parents=True, exist_ok=True)
+    return tmp_storage
+
+
+STORAGE_DIR = _resolve_storage_dir()
 SESSIONS_DIR = STORAGE_DIR / "sessions"
 
-def _get_desktop_history_dir() -> Path:
-    home = Path.home()
-    onedrive_desktop = home / "OneDrive" / "Desktop"
-    desktop = onedrive_desktop if onedrive_desktop.exists() else home / "Desktop"
-    history_dir = desktop / "Interview Recordings"
-    history_dir.mkdir(parents=True, exist_ok=True)
 
-    # Migrate any legacy recordings from local storage folder to Desktop folder
-    legacy_dir = STORAGE_DIR / "Interview_Recordings_History"
-    if legacy_dir.exists():
-        import shutil
-        for file_path in legacy_dir.glob("*"):
-            if file_path.is_file():
-                dest = history_dir / file_path.name
-                if not dest.exists():
-                    try:
-                        shutil.copy2(file_path, dest)
-                    except Exception:
-                        pass
-    return history_dir
+def _get_desktop_history_dir() -> Path:
+    if _IS_SERVERLESS:
+        history_dir = STORAGE_DIR / "history"
+        history_dir.mkdir(parents=True, exist_ok=True)
+        return history_dir
+
+    try:
+        home = Path.home()
+        onedrive_desktop = home / "OneDrive" / "Desktop"
+        desktop = onedrive_desktop if onedrive_desktop.exists() else home / "Desktop"
+        history_dir = desktop / "Interview Recordings"
+        history_dir.mkdir(parents=True, exist_ok=True)
+
+        # Migrate any legacy recordings from local storage folder to Desktop folder
+        legacy_dir = BASE_DIR / "storage" / "Interview_Recordings_History"
+        if legacy_dir.exists():
+            import shutil
+            for file_path in legacy_dir.glob("*"):
+                if file_path.is_file():
+                    dest = history_dir / file_path.name
+                    if not dest.exists():
+                        try:
+                            shutil.copy2(file_path, dest)
+                        except Exception:
+                            pass
+        return history_dir
+    except OSError:
+        history_dir = STORAGE_DIR / "history"
+        history_dir.mkdir(parents=True, exist_ok=True)
+        return history_dir
+
 
 HISTORY_DIR = _get_desktop_history_dir()
 
